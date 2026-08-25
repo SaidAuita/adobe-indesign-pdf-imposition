@@ -192,7 +192,7 @@
         }
     }
 
-    var saved = loadSettings("PDF_Imposition_Auto_Settings");
+    var saved = loadSettings("PDF_Imposition_Settings") || loadSettings("PDF_Imposition_Auto_Settings");
     var activeUnit = (saved && saved.unit) ? saved.unit : UNIT_DEFAULT;
 
     // --- INITIAL UNIT SETUP ---
@@ -489,9 +489,12 @@
             useInches: (currentUnit === "in")
         };
 
-        saveSettings("PDF_Imposition_Auto_Settings", {
+        saveSettings("PDF_Imposition_Settings", {
             unit: currentUnit,
             autoRotate: autoRotateMode,
+            cardW: cardW.text,
+            cardH: cardH.text,
+            totalPg: totalPg.text,
             sheetW: sheetW.text,
             sheetH: sheetH.text,
             marginX: marginX.text,
