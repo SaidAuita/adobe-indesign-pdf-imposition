@@ -1,0 +1,713 @@
+#target indesign
+
+(function() {
+    // ==========================================================
+    // --- QUICK CONFIGURATION BLOCK (DEFAULTS AND PRESETS) ---
+    // ==========================================================
+    
+    // Default unit setting: "mm" or "in"
+    var UNIT_DEFAULT = "mm";
+
+    // --- MILLIMETERS DEFAULTS ---
+    var BLEED_DEFAULT_MM = "2"; 
+    var OFFSET_DEFAULT_MM = "0"; 
+    var MARK_LEN_DEFAULT_MM = "2"; 
+    var INSET_DEFAULT_MM = "5";
+    var SHEET_W_DEFAULT_MM = "310";
+    var SHEET_H_DEFAULT_MM = "460";
+
+    // --- INCHES DEFAULTS ---
+    var BLEED_DEFAULT_IN = "0.1"; 
+    var OFFSET_DEFAULT_IN = "0"; 
+    var MARK_LEN_DEFAULT_IN = "0.1"; 
+    var INSET_DEFAULT_IN = "0.2";
+    var SHEET_W_DEFAULT_IN = "12";
+    var SHEET_H_DEFAULT_IN = "18";
+
+    // Metric Layout size presets [Width, Height] (mm)
+    var C_PRESET_1 = ["216", "303"];
+    var C_PRESET_2 = ["152", "214"];
+    var C_PRESET_3 = ["150", "110"];
+    var C_PRESET_4 = ["110", "75"];
+
+    // Metric Print sheet size presets [Width, Height] (mm)
+    var S_PRESET_1 = ["320", "470"]; // SRA3 Vertical
+    var S_PRESET_2 = ["230", "320"]; // SRA3 Horizontal
+    var S_PRESET_3 = ["210", "297"]; // A4 Vertical
+    var S_PRESET_4 = ["297", "210"]; // A4 Horizontal
+
+    // US Layout size presets [Width, Height] (inches)
+    var C_PRESET_IN_1 = ["8.5", "11"];  // Letter
+    var C_PRESET_IN_2 = ["5.5", "8.5"]; // Half Letter
+    var C_PRESET_IN_3 = ["4", "6"];     // Postcard
+    var C_PRESET_IN_4 = ["3.5", "2"];   // Business Card
+
+    // US Print sheet size presets [Width, Height] (inches)
+    var S_PRESET_IN_1 = ["13", "19"]; // Tabloid Extra
+    var S_PRESET_IN_2 = ["12", "18"]; // Digital Press
+    var S_PRESET_IN_3 = ["11", "17"]; // Tabloid
+    var S_PRESET_IN_4 = ["8.5", "11"]; // Letter
+
+    // ==========================================================
+    // --- CORE AND INTERFACE ---
+    // ==========================================================
+
+    // 1. Choose PDF File
+    var selectedPdf = File.openDialog("Select PDF for Imposition", "*.pdf");
+    if (!selectedPdf) return;
+
+    // Safe PDF placement function (with crop fallbacks)
+    function safePlacePDF(rect, file, pgNum) {
+        app.pdfPlacePreferences.pageNumber = pgNum;
+        
+        // 1. Try importing with CROP_BLEED (crop to bleed box)
+        try {
+            app.pdfPlacePreferences.pdfCrop = PDFCrop.CROP_BLEED;
+            return rect.place(file)[0];
+        } catch (e) {}
+
+        // 2. Try importing with CROP_MEDIA (crop to media box)
+        try {
+            app.pdfPlacePreferences.pdfCrop = PDFCrop.CROP_MEDIA;
+            return rect.place(file)[0];
+        } catch (e) {}
+
+        // 3. Fallback camelCase for older/specific versions: cropBleed
+        try {
+            app.pdfPlacePreferences.pdfCrop = PDFCrop.cropBleed;
+            return rect.place(file)[0];
+        } catch (e) {}
+
+        // 4. Fallback camelCase: cropMedia
+        try {
+            app.pdfPlacePreferences.pdfCrop = PDFCrop.cropMedia;
+            return rect.place(file)[0];
+        } catch (e) {}
+
+        // 5. Final fallback attempt without setting pdfCrop explicitly
+        return rect.place(file)[0];
+    }
+
+    // 2. Get PDF page dimensions
+    function getPDFSize(file) {
+        var tempDoc = app.documents.add(false); 
+        var w = 70, h = 30;
+        try {
+            tempDoc.viewPreferences.horizontalMeasurementUnits = MeasurementUnits.MILLIMETERS;
+            tempDoc.viewPreferences.verticalMeasurementUnits = MeasurementUnits.MILLIMETERS;
+            var tempPage = tempDoc.pages[0];
+            var tempRect = tempPage.rectangles.add();
+            var pdfItem = safePlacePDF(tempRect, file, 1);
+            var bounds = pdfItem.geometricBounds; 
+            w = Math.round((bounds[3] - bounds[1]) * 10) / 10;
+            h = Math.round((bounds[2] - bounds[0]) * 10) / 10;
+        } catch(e) {}
+        finally {
+            try {
+                tempDoc.close(SaveOptions.NO);
+            } catch (err) {}
+        }
+        return { width: w, height: h };
+    }
+
+    // 3. Count PDF pages (optimized using binary search in hidden document)
+    function countPDFPages(file) {
+        var tempDoc = app.documents.add(false); 
+        var totalPages = 1;
+        try {
+            var tempPage = tempDoc.pages[0];
+            var tempRect = tempPage.rectangles.add();
+            
+            // Check if page 1 places successfully
+            var pdfItem = safePlacePDF(tempRect, file, 1);
+            var firstPageNum = pdfItem.pdfAttributes.pageNumber;
+            
+            // 1. Find upper bound (exponential step)
+            var k = 1;
+            while (true) {
+                var testPage = k * 2;
+                var testItem = safePlacePDF(tempRect, file, testPage);
+                var r = testItem.pdfAttributes.pageNumber;
+                
+                if (r === testPage) {
+                    k = testPage;
+                } else {
+                    break;
+                }
+                
+                if (k > 9999) { // Loop protection
+                    break;
+                }
+            }
+            
+            // Search range: [k, k * 2 - 1]
+            var low = k;
+            var high = k * 2 - 1;
+            
+            // 2. Binary search for exact page count
+            while (low <= high) {
+                var mid = Math.floor((low + high) / 2);
+                var testItem = safePlacePDF(tempRect, file, mid);
+                var r = testItem.pdfAttributes.pageNumber;
+                
+                if (r === mid) {
+                    low = mid + 1;
+                } else {
+                    high = mid - 1;
+                }
+            }
+            totalPages = high;
+        } catch (e) {
+            totalPages = 1;
+        } finally {
+            try {
+                tempDoc.close(SaveOptions.NO);
+            } catch (err) {}
+        }
+        return totalPages;
+    }
+
+    var pdfDim = getPDFSize(selectedPdf);
+    var pdfPageCount = countPDFPages(selectedPdf);
+
+    function mmToIn(val, decimals) {
+        var factor = Math.pow(10, decimals || 3);
+        return Math.round((val / 25.4) * factor) / factor;
+    }
+    function inToMm(val) { return Math.round(val * 25.4 * 10) / 10; }
+
+    // --- PERSISTENT SETTINGS HELPERS ---
+    function saveSettings(key, data) {
+        try {
+            var str = (typeof JSON !== "undefined" && JSON.stringify) ? JSON.stringify(data) : data.toSource();
+            app.insertLabel(key, str);
+        } catch(e) {}
+    }
+
+    function loadSettings(key) {
+        try {
+            var str = app.extractLabel(key);
+            if (!str) return null;
+            return (typeof JSON !== "undefined" && JSON.parse) ? JSON.parse(str) : eval("(" + str + ")");
+        } catch(e) {
+            return null;
+        }
+    }
+
+    var saved = loadSettings("PDF_Imposition_Settings") || loadSettings("PDF_Imposition_Auto_Settings");
+    var activeUnit = (saved && saved.unit) ? saved.unit : UNIT_DEFAULT;
+
+    // --- INITIAL UNIT SETUP ---
+    // In Auto script, card dimensions and page count are always calculated from the selected PDF
+    var initCardW = pdfDim.width;
+    var initCardH = pdfDim.height;
+    if (activeUnit === "in") {
+        initCardW = mmToIn(initCardW);
+        initCardH = mmToIn(initCardH);
+    }
+
+    var initSheetW, initSheetH, initBleed, initOffset, initMarkLen, initMarginX, initMarginY, initAutoRotate, initUseInset, initInset;
+
+    if (saved) {
+        initSheetW = saved.sheetW;
+        initSheetH = saved.sheetH;
+        initBleed = saved.bleed;
+        initOffset = saved.offset;
+        initMarkLen = saved.markLen;
+        initMarginX = (saved.marginX !== undefined) ? saved.marginX : "Auto";
+        initMarginY = (saved.marginY !== undefined) ? saved.marginY : "Auto";
+        initAutoRotate = (saved.autoRotate !== undefined) ? saved.autoRotate : "ccw";
+        initUseInset = (saved.useInset !== undefined) ? saved.useInset : false;
+        initInset = (saved.inset !== undefined) ? saved.inset : ((activeUnit === "in") ? INSET_DEFAULT_IN : INSET_DEFAULT_MM);
+    } else {
+        initMarginX = "Auto";
+        initMarginY = "Auto";
+        initAutoRotate = "ccw";
+        initUseInset = false;
+        if (activeUnit === "in") {
+            initSheetW = parseFloat(SHEET_W_DEFAULT_IN);
+            initSheetH = parseFloat(SHEET_H_DEFAULT_IN);
+            initBleed = parseFloat(BLEED_DEFAULT_IN);
+            initOffset = parseFloat(OFFSET_DEFAULT_IN);
+            initMarkLen = parseFloat(MARK_LEN_DEFAULT_IN);
+            initInset = parseFloat(INSET_DEFAULT_IN);
+        } else {
+            initSheetW = parseFloat(SHEET_W_DEFAULT_MM);
+            initSheetH = parseFloat(SHEET_H_DEFAULT_MM);
+            initBleed = parseFloat(BLEED_DEFAULT_MM);
+            initOffset = parseFloat(OFFSET_DEFAULT_MM);
+            initMarkLen = parseFloat(MARK_LEN_DEFAULT_MM);
+            initInset = parseFloat(INSET_DEFAULT_MM);
+        }
+    }
+
+    // 4. Interface (Dialog Window)
+    var win = new Window("dialog", "PDF Imposition v6.0");
+    win.orientation = "column";
+    win.alignChildren = ["fill", "top"];
+    win.spacing = 10;
+    win.margins = 16;
+    win.preferredSize.width = 490;
+
+    // --- TOP ROW: UNIT & AUTO-ROTATE SELECTION ---
+    var grpTop = win.add("group");
+    grpTop.alignment = ["fill", "top"];
+    grpTop.alignChildren = ["fill", "center"];
+
+    var grpUnits = grpTop.add("group");
+    grpUnits.alignment = ["left", "center"];
+    grpUnits.spacing = 8;
+    grpUnits.add("statictext", undefined, "Units:");
+    var rdoMM = grpUnits.add("radiobutton", undefined, "mm");
+    var rdoIN = grpUnits.add("radiobutton", undefined, "in");
+    rdoMM.value = (activeUnit === "mm");
+    rdoIN.value = (activeUnit === "in");
+    var currentUnit = activeUnit;
+
+    var grpRotate = grpTop.add("group");
+    grpRotate.alignment = ["right", "center"];
+    grpRotate.spacing = 6;
+    grpRotate.add("statictext", undefined, "Auto-rotate:");
+    var ddlRotate = grpRotate.add("dropdownlist", undefined, ["Counter-clockwise", "Clockwise", "Off"]);
+    var autoRotateIdx = 0;
+    if (initAutoRotate === "cw" || initAutoRotate === 1) autoRotateIdx = 1;
+    else if (initAutoRotate === "off" || initAutoRotate === 2) autoRotateIdx = 2;
+    ddlRotate.selection = autoRotateIdx;
+
+    var suffix = (activeUnit === "in") ? " (in)" : " (mm)";
+
+    // --- LAYOUT PANEL ---
+    var pnlCard = win.add("panel", undefined, "Layout" + suffix);
+    pnlCard.orientation = "column";
+    pnlCard.alignment = ["fill", "top"];
+    pnlCard.alignChildren = "left";
+    pnlCard.margins = 15;
+    
+    var grpInputs = pnlCard.add("group");
+    grpInputs.spacing = 10;
+    grpInputs.add("statictext", undefined, "Width:");
+    var cardW = grpInputs.add("edittext", undefined, String(initCardW)); cardW.characters = 5;
+    grpInputs.add("statictext", undefined, "Height:");
+    var cardH = grpInputs.add("edittext", undefined, String(initCardH)); cardH.characters = 5;
+    grpInputs.add("statictext", undefined, "Qty:");
+    var totalPg = grpInputs.add("edittext", undefined, String(pdfPageCount)); totalPg.characters = 5;
+
+    var grpInset = pnlCard.add("group");
+    grpInset.spacing = 6;
+    var chkInset = grpInset.add("checkbox", undefined, "Fit with Inset:");
+    chkInset.value = !!initUseInset;
+    var txtInset = grpInset.add("edittext", undefined, String(initInset));
+    txtInset.characters = 4;
+    txtInset.enabled = chkInset.value;
+    var lblInsetCalc = grpInset.add("statictext", undefined, "");
+    lblInsetCalc.characters = 28;
+
+    function updateInsetCalc() {
+        var iVal = parseFloat(txtInset.text);
+        var bVal = parseFloat(bleed.text);
+        if (isNaN(iVal)) iVal = 0;
+        if (isNaN(bVal)) bVal = 0;
+        var diff = Math.round((iVal - bVal) * 100) / 100;
+        var u = (currentUnit === "in") ? "in" : "mm";
+        lblInsetCalc.text = " (" + iVal + " - " + bVal + " = " + diff + " " + u + " after trim)";
+    }
+
+    chkInset.onClick = function() {
+        txtInset.enabled = chkInset.value;
+        lblInsetCalc.enabled = chkInset.value;
+    };
+    txtInset.onChanging = updateInsetCalc;
+
+    var grpCardPresets = pnlCard.add("group");
+    var btnP1 = grpCardPresets.add("button", undefined, "");
+    var btnP2 = grpCardPresets.add("button", undefined, "");
+    var btnP3 = grpCardPresets.add("button", undefined, "");
+    var btnP4 = grpCardPresets.add("button", undefined, "");
+
+    // --- SHEET PANEL ---
+    var pnlSheet = win.add("panel", undefined, "Sheet" + suffix);
+    pnlSheet.orientation = "column";
+    pnlSheet.alignment = ["fill", "top"];
+    pnlSheet.margins = 15;
+
+    var grpSheetInput = pnlSheet.add("group");
+    grpSheetInput.spacing = 10;
+    grpSheetInput.add("statictext", undefined, "Sheet:");
+    var sheetW = grpSheetInput.add("edittext", undefined, String(initSheetW)); sheetW.characters = 6;
+    var btnSwap = grpSheetInput.add("button", undefined, " \u2194 ");
+    var sheetH = grpSheetInput.add("edittext", undefined, String(initSheetH)); sheetH.characters = 6;
+
+    var grpPosInput = pnlSheet.add("group");
+    grpPosInput.spacing = 10;
+    grpPosInput.add("statictext", undefined, "Margin X:");
+    var marginX = grpPosInput.add("edittext", undefined, String(initMarginX)); marginX.characters = 5;
+    grpPosInput.add("statictext", undefined, "Margin Y:");
+    var marginY = grpPosInput.add("edittext", undefined, String(initMarginY)); marginY.characters = 5;
+    var btnResetPos = grpPosInput.add("button", undefined, "Center");
+
+    var grpSheetPresets = pnlSheet.add("group");
+    var btnSRA3_V = grpSheetPresets.add("button", undefined, "");
+    var btnSRA3_H = grpSheetPresets.add("button", undefined, "");
+    var btnA4_V = grpSheetPresets.add("button", undefined, "");
+    var btnA4_H = grpSheetPresets.add("button", undefined, "");
+
+    // --- MARKS PANEL ---
+    var pnlMarks = win.add("panel", undefined, "Crop Marks" + suffix);
+    pnlMarks.orientation = "row";
+    pnlMarks.alignment = ["fill", "top"];
+    pnlMarks.margins = 15;
+    pnlMarks.spacing = 10;
+
+    pnlMarks.add("statictext", undefined, "Bleed:");
+    var bleed = pnlMarks.add("edittext"); 
+    bleed.text = String(initBleed); 
+    bleed.characters = 4;
+    bleed.onChanging = updateInsetCalc;
+    
+    pnlMarks.add("statictext", undefined, "Offset:");
+    var offset = pnlMarks.add("edittext"); 
+    offset.text = String(initOffset); 
+    offset.characters = 4;
+    
+    pnlMarks.add("statictext", undefined, "Length:");
+    var markLen = pnlMarks.add("edittext"); 
+    markLen.text = String(initMarkLen); 
+    markLen.characters = 4;
+
+    // Initialize preset labels & calculation
+    updatePresets(activeUnit === "in");
+    updateInsetCalc();
+
+    // --- CONVERSION LOGIC ---
+    function updateField(field, isToInches, decimals) {
+        var val = parseFloat(field.text);
+        if (isNaN(val)) return;
+        field.text = String(isToInches ? mmToIn(val, decimals) : inToMm(val));
+    }
+
+    function updateMarginField(field, isToInches) {
+        var t = field.text;
+        if (t.toLowerCase() === "auto" || t.toLowerCase() === "авто") return;
+        updateField(field, isToInches, 3);
+    }
+
+    function setCardSize(index) {
+        if (currentUnit === "in") {
+            if (index === 1) { cardW.text = C_PRESET_IN_1[0]; cardH.text = C_PRESET_IN_1[1]; }
+            if (index === 2) { cardW.text = C_PRESET_IN_2[0]; cardH.text = C_PRESET_IN_2[1]; }
+            if (index === 3) { cardW.text = C_PRESET_IN_3[0]; cardH.text = C_PRESET_IN_3[1]; }
+            if (index === 4) { cardW.text = C_PRESET_IN_4[0]; cardH.text = C_PRESET_IN_4[1]; }
+        } else {
+            if (index === 1) { cardW.text = C_PRESET_1[0]; cardH.text = C_PRESET_1[1]; }
+            if (index === 2) { cardW.text = C_PRESET_2[0]; cardH.text = C_PRESET_2[1]; }
+            if (index === 3) { cardW.text = C_PRESET_3[0]; cardH.text = C_PRESET_3[1]; }
+            if (index === 4) { cardW.text = C_PRESET_4[0]; cardH.text = C_PRESET_4[1]; }
+        }
+    }
+
+    function setSheetSize(index) {
+        if (currentUnit === "in") {
+            if (index === 1) { sheetW.text = S_PRESET_IN_1[0]; sheetH.text = S_PRESET_IN_1[1]; }
+            if (index === 2) { sheetW.text = S_PRESET_IN_2[0]; sheetH.text = S_PRESET_IN_2[1]; }
+            if (index === 3) { sheetW.text = S_PRESET_IN_3[0]; sheetH.text = S_PRESET_IN_3[1]; }
+            if (index === 4) { sheetW.text = S_PRESET_IN_4[0]; sheetH.text = S_PRESET_IN_4[1]; }
+        } else {
+            if (index === 1) { sheetW.text = S_PRESET_1[0]; sheetH.text = S_PRESET_1[1]; }
+            if (index === 2) { sheetW.text = S_PRESET_2[0]; sheetH.text = S_PRESET_2[1]; }
+            if (index === 3) { sheetW.text = S_PRESET_3[0]; sheetH.text = S_PRESET_3[1]; }
+            if (index === 4) { sheetW.text = S_PRESET_4[0]; sheetH.text = S_PRESET_4[1]; }
+        }
+    }
+
+    function updatePresets(toInches) {
+        if (toInches) {
+            btnP1.text = C_PRESET_IN_1[0] + "x" + C_PRESET_IN_1[1];
+            btnP2.text = C_PRESET_IN_2[0] + "x" + C_PRESET_IN_2[1];
+            btnP3.text = C_PRESET_IN_3[0] + "x" + C_PRESET_IN_3[1];
+            btnP4.text = C_PRESET_IN_4[0] + "x" + C_PRESET_IN_4[1];
+            btnSRA3_V.text = S_PRESET_IN_1[0] + "x" + S_PRESET_IN_1[1];
+            btnSRA3_H.text = S_PRESET_IN_2[0] + "x" + S_PRESET_IN_2[1];
+            btnA4_V.text = S_PRESET_IN_3[0] + "x" + S_PRESET_IN_3[1];
+            btnA4_H.text = S_PRESET_IN_4[0] + "x" + S_PRESET_IN_4[1];
+        } else {
+            btnP1.text = C_PRESET_1[0] + "x" + C_PRESET_1[1];
+            btnP2.text = C_PRESET_2[0] + "x" + C_PRESET_2[1];
+            btnP3.text = C_PRESET_3[0] + "x" + C_PRESET_3[1];
+            btnP4.text = C_PRESET_4[0] + "x" + C_PRESET_4[1];
+            btnSRA3_V.text = S_PRESET_1[0] + "x" + S_PRESET_1[1];
+            btnSRA3_H.text = S_PRESET_2[0] + "x" + S_PRESET_2[1];
+            btnA4_V.text = S_PRESET_3[0] + "x" + S_PRESET_3[1];
+            btnA4_H.text = S_PRESET_4[0] + "x" + S_PRESET_4[1];
+        }
+    }
+
+    rdoMM.onClick = function() {
+        if (currentUnit === "mm") return;
+        currentUnit = "mm";
+        pnlCard.text = "Layout (mm)";
+        pnlSheet.text = "Sheet (mm)";
+        pnlMarks.text = "Crop Marks (mm)";
+        updateField(cardW, false); updateField(cardH, false);
+        updateField(sheetW, false); updateField(sheetH, false);
+        updateField(bleed, false); updateField(offset, false); updateField(markLen, false);
+        updateField(txtInset, false);
+        updateMarginField(marginX, false); updateMarginField(marginY, false);
+        updatePresets(false);
+        updateInsetCalc();
+    };
+
+    rdoIN.onClick = function() {
+        if (currentUnit === "in") return;
+        currentUnit = "in";
+        pnlCard.text = "Layout (in)";
+        pnlSheet.text = "Sheet (in)";
+        pnlMarks.text = "Crop Marks (in)";
+        updateField(cardW, true, 3); updateField(cardH, true, 3);
+        updateField(sheetW, true, 3); updateField(sheetH, true, 3);
+        updateField(bleed, true, 1); updateField(offset, true, 1); updateField(markLen, true, 1);
+        updateField(txtInset, true, 2);
+        updateMarginField(marginX, true); updateMarginField(marginY, true);
+        updatePresets(true);
+        updateInsetCalc();
+    };
+
+    // --- BUTTON LOGIC ---
+    btnP1.onClick = function() { setCardSize(1); };
+    btnP2.onClick = function() { setCardSize(2); };
+    btnP3.onClick = function() { setCardSize(3); };
+    btnP4.onClick = function() { setCardSize(4); };
+    
+    btnSwap.onClick = function() { var t = sheetW.text; sheetW.text = sheetH.text; sheetH.text = t; };
+    
+    btnSRA3_V.onClick = function() { setSheetSize(1); };
+    btnSRA3_H.onClick = function() { setSheetSize(2); };
+    btnA4_V.onClick = function() { setSheetSize(3); };
+    btnA4_H.onClick = function() { setSheetSize(4); };
+    
+    btnResetPos.onClick = function() { marginX.text = "Auto"; marginY.text = "Auto"; };
+
+    var btnOk = win.add("button", undefined, "IMPOSE!", {name: "ok"});
+    btnOk.preferredSize.height = 40;
+
+    // --- HYPERLINKS ---
+    function openURL(url) {
+        var tempFile = new File(Folder.temp + "/imposition_redirect.html");
+        tempFile.open("w");
+        tempFile.write('<html><head><title>Redirecting...</title><script>window.location.replace("' + url + '");</script></head><body></body></html>');
+        tempFile.close();
+        tempFile.execute();
+    }
+
+    function makeHyperlink(parent, labelText, url) {
+        var link = parent.add("statictext", undefined, labelText);
+        link.preferredSize.height = 15;
+        link.justify = "center";
+        link.onDraw = function () {
+            var g = this.graphics;
+            var textPen = g.newPen(g.PenType.SOLID_COLOR, [0.85, 0.55, 0, 1], 1);
+            var w = this.size.width || this.size[0];
+            var h = this.size.height || this.size[1];
+            var textDim = g.measureString(this.text, g.font);
+            var x = Math.max(0, (w - textDim.width) / 2);
+            var y = Math.max(0, (h - textDim.height) / 2);
+            g.drawString(this.text, textPen, x, y, g.font);
+        };
+        link.addEventListener("click", function () {
+            openURL(url);
+        });
+        return link;
+    }
+
+    var grpFooter = win.add("group");
+    grpFooter.orientation = "column";
+    grpFooter.alignment = ["fill", "bottom"];
+    grpFooter.alignChildren = ["center", "bottom"];
+    grpFooter.spacing = 3;
+
+    makeHyperlink(grpFooter, "Author: github.com/SaidAuita/QuickImpose-InDesign", "https://github.com/SaidAuita/QuickImpose-InDesign");
+    makeHyperlink(grpFooter, "More free scripts: ph-cu-s.com/tools", "http://ph-cu-s.com/tools");
+
+    if (win.show() == 1) {
+        var autoRotateMode = "ccw";
+        if (ddlRotate.selection) {
+            if (ddlRotate.selection.index === 1) autoRotateMode = "cw";
+            else if (ddlRotate.selection.index === 2) autoRotateMode = "off";
+        }
+
+        var p = {
+            cardW: parseFloat(cardW.text), cardH: parseFloat(cardH.text),
+            totalPg: parseInt(totalPg.text), sheetW: parseFloat(sheetW.text),
+            sheetH: parseFloat(sheetH.text), bleed: parseFloat(bleed.text),
+            offset: parseFloat(offset.text), markLen: parseFloat(markLen.text),
+            marginX: marginX.text, marginY: marginY.text,
+            autoRotate: autoRotateMode,
+            useInset: chkInset.value,
+            inset: parseFloat(txtInset.text) || 0,
+            useInches: (currentUnit === "in")
+        };
+
+        saveSettings("PDF_Imposition_Settings", {
+            unit: currentUnit,
+            autoRotate: autoRotateMode,
+            cardW: cardW.text,
+            cardH: cardH.text,
+            totalPg: totalPg.text,
+            sheetW: sheetW.text,
+            sheetH: sheetH.text,
+            marginX: marginX.text,
+            marginY: marginY.text,
+            bleed: bleed.text,
+            offset: offset.text,
+            markLen: markLen.text,
+            useInset: chkInset.value,
+            inset: txtInset.text
+        });
+
+        processImposition(selectedPdf, p);
+    }
+
+    // --- RENDER CORE ---
+    function processImposition(pdfFile, p) {
+        var markSpace = p.offset + p.markLen;
+        var maxCols = Math.floor((p.sheetW - (markSpace * 2)) / p.cardW);
+        var maxRows = Math.floor((p.sheetH - (markSpace * 2)) / p.cardH);
+        if (maxCols <= 0 || maxRows <= 0) { alert("Does not fit on the sheet!"); return; }
+
+        var finalOX = (p.marginX.toLowerCase() === "auto") ? (p.sheetW - (maxCols * p.cardW)) / 2 : parseFloat(p.marginX);
+        var finalOY = (p.marginY.toLowerCase() === "auto") ? (p.sheetH - (maxRows * p.cardH)) / 2 : parseFloat(p.marginY);
+
+        var doc = app.documents.add();
+        if (p.useInches) {
+            doc.viewPreferences.horizontalMeasurementUnits = MeasurementUnits.INCHES;
+            doc.viewPreferences.verticalMeasurementUnits = MeasurementUnits.INCHES;
+        } else {
+            doc.viewPreferences.horizontalMeasurementUnits = MeasurementUnits.MILLIMETERS;
+            doc.viewPreferences.verticalMeasurementUnits = MeasurementUnits.MILLIMETERS;
+        }
+        doc.zeroPoint = [0, 0];
+
+        var cardsPerSheet = maxCols * maxRows;
+        doc.documentPreferences.pagesPerDocument = Math.ceil(p.totalPg / cardsPerSheet);
+        doc.documentPreferences.pageWidth = p.sheetW;
+        doc.documentPreferences.pageHeight = p.sheetH;
+        doc.documentPreferences.facingPages = false;
+
+        app.scriptPreferences.enableRedraw = false;
+        for (var s = 0; s < doc.pages.length; s++) {
+            var page = doc.pages[s];
+            var cardsOnThisSheet = Math.min(cardsPerSheet, p.totalPg - (s * cardsPerSheet));
+            for (var i = 0; i < cardsOnThisSheet; i++) {
+                var col = i % maxCols;
+                var row = Math.floor(i / maxCols);
+                placePDFCard(page, pdfFile, (s * cardsPerSheet) + i + 1, finalOX + (col * p.cardW), finalOY + (row * p.cardH), p.cardW, p.cardH, p.autoRotate, p.useInset, p.inset);
+            }
+            drawUltimateMarks(page, finalOX, finalOY, p.cardW, p.cardH, maxCols, maxRows, p.bleed, p.offset, p.markLen);
+        }
+        app.scriptPreferences.enableRedraw = true;
+    }
+
+    function placePDFCard(page, file, pgNum, x, y, w, h, autoRotate, useInset, insetVal) {
+        var rect;
+        var applyInset = useInset && (insetVal > 0) && (w > insetVal * 2) && (h > insetVal * 2);
+
+        if (applyInset) {
+            rect = page.rectangles.add({
+                geometricBounds: [y + insetVal, x + insetVal, y + h - insetVal, x + w - insetVal],
+                strokeWeight: 0,
+                strokeColor: "None"
+            });
+        } else {
+            rect = page.rectangles.add({
+                geometricBounds: [y, x, y + h, x + w],
+                strokeWeight: 0,
+                strokeColor: "None"
+            });
+        }
+
+        var pdfItem = safePlacePDF(rect, file, pgNum);
+
+        if (!pdfItem && rect.allGraphics && rect.allGraphics.length > 0) {
+            pdfItem = rect.allGraphics[0];
+        }
+        if (!pdfItem && rect.pdfs && rect.pdfs.length > 0) {
+            pdfItem = rect.pdfs[0];
+        }
+
+        if (pdfItem && autoRotate && autoRotate !== "off") {
+            var b = pdfItem.geometricBounds;
+            var itemW = Math.abs(b[3] - b[1]);
+            var itemH = Math.abs(b[2] - b[0]);
+
+            var isSlotLandscape = w > h;
+            var isPageLandscape = itemW > itemH;
+
+            if (Math.abs(itemW - itemH) > 0.5 && isSlotLandscape !== isPageLandscape) {
+                if (autoRotate === "cw") {
+                    pdfItem.rotationAngle = -90;
+                } else {
+                    // "ccw" default (counter-clockwise)
+                    pdfItem.rotationAngle = 90;
+                }
+            }
+        }
+
+        if (applyInset) {
+            rect.fit(FitOptions.PROPORTIONALLY);
+            rect.fit(FitOptions.CENTER_CONTENT);
+            rect.geometricBounds = [y, x, y + h, x + w];
+        } else {
+            rect.fit(FitOptions.CENTER_CONTENT);
+        }
+    }
+
+    function drawUltimateMarks(page, xStart, yStart, w, h, cols, rows, bleed, offset, len) {
+        var regColor = "Registration";
+        var xEnd = xStart + (cols * w);
+        var yEnd = yStart + (rows * h);
+
+        for (var i = 0; i <= cols; i++) {
+            var currX = xStart + (i * w);
+            if (i === 0) {
+                drawVLine(page, currX + bleed, yStart - offset, len, -1, regColor);
+                drawVLine(page, currX + bleed, yEnd + offset, len, 1, regColor);
+            } else if (i === cols) {
+                drawVLine(page, currX - bleed, yStart - offset, len, -1, regColor);
+                drawVLine(page, currX - bleed, yEnd + offset, len, 1, regColor);
+            } else {
+                drawVLine(page, currX - bleed, yStart - offset, len, -1, regColor);
+                drawVLine(page, currX + bleed, yStart - offset, len, -1, regColor);
+                drawVLine(page, currX - bleed, yEnd + offset, len, 1, regColor);
+                drawVLine(page, currX + bleed, yEnd + offset, len, 1, regColor);
+            }
+        }
+        for (var j = 0; j <= rows; j++) {
+            var currY = yStart + (j * h);
+            if (j === 0) {
+                drawHLine(page, xStart - offset, currY + bleed, len, -1, regColor);
+                drawHLine(page, xEnd + offset, currY + bleed, len, 1, regColor);
+            } else if (j === rows) {
+                drawHLine(page, xStart - offset, currY - bleed, len, -1, regColor);
+                drawHLine(page, xEnd + offset, currY - bleed, len, 1, regColor);
+            } else {
+                drawHLine(page, xStart - offset, currY - bleed, len, -1, regColor);
+                drawHLine(page, xStart - offset, currY + bleed, len, -1, regColor);
+                drawHLine(page, xEnd + offset, currY - bleed, len, 1, regColor);
+                drawHLine(page, xEnd + offset, currY + bleed, len, 1, regColor);
+            }
+        }
+    }
+
+    function drawVLine(page, x, y, len, dir, col) {
+        var l = page.graphicLines.add();
+        l.paths[0].pathPoints[0].anchor = [x, y];
+        l.paths[0].pathPoints[1].anchor = [x, y + (len * dir)];
+        l.strokeWeight = "0.25pt"; l.strokeColor = col;
+    }
+
+    function drawHLine(page, x, y, len, dir, col) {
+        var l = page.graphicLines.add();
+        l.paths[0].pathPoints[0].anchor = [x, y];
+        l.paths[0].pathPoints[1].anchor = [x + (len * dir), y];
+        l.strokeWeight = "0.25pt"; l.strokeColor = col;
+    }
+})();

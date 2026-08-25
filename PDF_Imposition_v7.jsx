@@ -12,6 +12,9 @@
     var BLEED_DEFAULT_MM = "2"; 
     var OFFSET_DEFAULT_MM = "0"; 
     var MARK_LEN_DEFAULT_MM = "2"; 
+    var INSET_DEFAULT_MM = "5";
+    var GAP_X_DEFAULT_MM = "0";
+    var GAP_Y_DEFAULT_MM = "0";
     var SHEET_W_DEFAULT_MM = "310";
     var SHEET_H_DEFAULT_MM = "460";
 
@@ -19,6 +22,9 @@
     var BLEED_DEFAULT_IN = "0.1"; 
     var OFFSET_DEFAULT_IN = "0"; 
     var MARK_LEN_DEFAULT_IN = "0.1"; 
+    var INSET_DEFAULT_IN = "0.2";
+    var GAP_X_DEFAULT_IN = "0";
+    var GAP_Y_DEFAULT_IN = "0";
     var SHEET_W_DEFAULT_IN = "12";
     var SHEET_H_DEFAULT_IN = "18";
 
@@ -86,7 +92,7 @@
         return rect.place(file)[0];
     }
 
-    // 2. Get PDF page dimensions
+    // 2. Get PDF page dimensions (page 1)
     function getPDFSize(file) {
         var tempDoc = app.documents.add(false); 
         var w = 70, h = 30;
@@ -108,65 +114,7 @@
         return { width: w, height: h };
     }
 
-    // 3. Count PDF pages (optimized using binary search in hidden document)
-    function countPDFPages(file) {
-        var tempDoc = app.documents.add(false); 
-        var totalPages = 1;
-        try {
-            var tempPage = tempDoc.pages[0];
-            var tempRect = tempPage.rectangles.add();
-            
-            // Check if page 1 places successfully
-            var pdfItem = safePlacePDF(tempRect, file, 1);
-            var firstPageNum = pdfItem.pdfAttributes.pageNumber;
-            
-            // 1. Find upper bound (exponential step)
-            var k = 1;
-            while (true) {
-                var testPage = k * 2;
-                var testItem = safePlacePDF(tempRect, file, testPage);
-                var r = testItem.pdfAttributes.pageNumber;
-                
-                if (r === testPage) {
-                    k = testPage;
-                } else {
-                    break;
-                }
-                
-                if (k > 9999) { // Loop protection
-                    break;
-                }
-            }
-            
-            // Search range: [k, k * 2 - 1]
-            var low = k;
-            var high = k * 2 - 1;
-            
-            // 2. Binary search for exact page count
-            while (low <= high) {
-                var mid = Math.floor((low + high) / 2);
-                var testItem = safePlacePDF(tempRect, file, mid);
-                var r = testItem.pdfAttributes.pageNumber;
-                
-                if (r === mid) {
-                    low = mid + 1;
-                } else {
-                    high = mid - 1;
-                }
-            }
-            totalPages = high;
-        } catch (e) {
-            totalPages = 1;
-        } finally {
-            try {
-                tempDoc.close(SaveOptions.NO);
-            } catch (err) {}
-        }
-        return totalPages;
-    }
-
     var pdfDim = getPDFSize(selectedPdf);
-    var pdfPageCount = countPDFPages(selectedPdf);
 
     function mmToIn(val, decimals) {
         var factor = Math.pow(10, decimals || 3);
@@ -192,21 +140,17 @@
         }
     }
 
-    var saved = loadSettings("PDF_Imposition_Settings") || loadSettings("PDF_Imposition_Auto_Settings");
+    var saved = loadSettings("PDF_Imposition_Settings") || loadSettings("PDF_Imposition_Manual_Settings");
     var activeUnit = (saved && saved.unit) ? saved.unit : UNIT_DEFAULT;
 
     // --- INITIAL UNIT SETUP ---
-    // In Auto script, card dimensions and page count are always calculated from the selected PDF
-    var initCardW = pdfDim.width;
-    var initCardH = pdfDim.height;
-    if (activeUnit === "in") {
-        initCardW = mmToIn(initCardW);
-        initCardH = mmToIn(initCardH);
-    }
-
-    var initSheetW, initSheetH, initBleed, initOffset, initMarkLen, initMarginX, initMarginY, initAutoRotate;
+    var initCardW, initCardH, initTotalPg;
+    var initSheetW, initSheetH, initBleed, initOffset, initMarkLen, initMarginX, initMarginY, initAutoRotate, initUseInset, initInset, initGapX, initGapY;
 
     if (saved) {
+        initCardW = (saved.cardW !== undefined) ? saved.cardW : (activeUnit === "in" ? mmToIn(pdfDim.width) : pdfDim.width);
+        initCardH = (saved.cardH !== undefined) ? saved.cardH : (activeUnit === "in" ? mmToIn(pdfDim.height) : pdfDim.height);
+        initTotalPg = (saved.totalPg !== undefined) ? saved.totalPg : "1";
         initSheetW = saved.sheetW;
         initSheetH = saved.sheetH;
         initBleed = saved.bleed;
@@ -214,33 +158,49 @@
         initMarkLen = saved.markLen;
         initMarginX = (saved.marginX !== undefined) ? saved.marginX : "Auto";
         initMarginY = (saved.marginY !== undefined) ? saved.marginY : "Auto";
+        initGapX = (saved.gapX !== undefined) ? saved.gapX : ((activeUnit === "in") ? GAP_X_DEFAULT_IN : GAP_X_DEFAULT_MM);
+        initGapY = (saved.gapY !== undefined) ? saved.gapY : ((activeUnit === "in") ? GAP_Y_DEFAULT_IN : GAP_Y_DEFAULT_MM);
         initAutoRotate = (saved.autoRotate !== undefined) ? saved.autoRotate : "ccw";
+        initUseInset = (saved.useInset !== undefined) ? saved.useInset : false;
+        initInset = (saved.inset !== undefined) ? saved.inset : ((activeUnit === "in") ? INSET_DEFAULT_IN : INSET_DEFAULT_MM);
     } else {
+        initCardW = pdfDim.width;
+        initCardH = pdfDim.height;
+        initTotalPg = "1";
         initMarginX = "Auto";
         initMarginY = "Auto";
         initAutoRotate = "ccw";
+        initUseInset = false;
         if (activeUnit === "in") {
+            initCardW = mmToIn(initCardW);
+            initCardH = mmToIn(initCardH);
             initSheetW = parseFloat(SHEET_W_DEFAULT_IN);
             initSheetH = parseFloat(SHEET_H_DEFAULT_IN);
             initBleed = parseFloat(BLEED_DEFAULT_IN);
             initOffset = parseFloat(OFFSET_DEFAULT_IN);
             initMarkLen = parseFloat(MARK_LEN_DEFAULT_IN);
+            initInset = parseFloat(INSET_DEFAULT_IN);
+            initGapX = parseFloat(GAP_X_DEFAULT_IN);
+            initGapY = parseFloat(GAP_Y_DEFAULT_IN);
         } else {
             initSheetW = parseFloat(SHEET_W_DEFAULT_MM);
             initSheetH = parseFloat(SHEET_H_DEFAULT_MM);
             initBleed = parseFloat(BLEED_DEFAULT_MM);
             initOffset = parseFloat(OFFSET_DEFAULT_MM);
             initMarkLen = parseFloat(MARK_LEN_DEFAULT_MM);
+            initInset = parseFloat(INSET_DEFAULT_MM);
+            initGapX = parseFloat(GAP_X_DEFAULT_MM);
+            initGapY = parseFloat(GAP_Y_DEFAULT_MM);
         }
     }
 
-    // 4. Interface (Dialog Window)
-    var win = new Window("dialog", "PDF Imposition v6.0");
+    // 3. Interface (Dialog Window)
+    var win = new Window("dialog", "PDF Imposition v7.0");
     win.orientation = "column";
     win.alignChildren = ["fill", "top"];
     win.spacing = 10;
     win.margins = 16;
-    win.preferredSize.width = 440;
+    win.preferredSize.width = 490;
 
     // --- TOP ROW: UNIT & AUTO-ROTATE SELECTION ---
     var grpTop = win.add("group");
@@ -270,8 +230,9 @@
     var suffix = (activeUnit === "in") ? " (in)" : " (mm)";
 
     // --- LAYOUT PANEL ---
-    var pnlCard = win.add("panel", undefined, "Layout Parameters" + suffix);
+    var pnlCard = win.add("panel", undefined, "Layout" + suffix);
     pnlCard.orientation = "column";
+    pnlCard.alignment = ["fill", "top"];
     pnlCard.alignChildren = "left";
     pnlCard.margins = 15;
     
@@ -282,7 +243,33 @@
     grpInputs.add("statictext", undefined, "Height:");
     var cardH = grpInputs.add("edittext", undefined, String(initCardH)); cardH.characters = 5;
     grpInputs.add("statictext", undefined, "Qty:");
-    var totalPg = grpInputs.add("edittext", undefined, String(pdfPageCount)); totalPg.characters = 5;
+    var totalPg = grpInputs.add("edittext", undefined, String(initTotalPg)); totalPg.characters = 5;
+
+    var grpInset = pnlCard.add("group");
+    grpInset.spacing = 6;
+    var chkInset = grpInset.add("checkbox", undefined, "Fit with Inset:");
+    chkInset.value = !!initUseInset;
+    var txtInset = grpInset.add("edittext", undefined, String(initInset));
+    txtInset.characters = 4;
+    txtInset.enabled = chkInset.value;
+    var lblInsetCalc = grpInset.add("statictext", undefined, "");
+    lblInsetCalc.characters = 28;
+
+    function updateInsetCalc() {
+        var iVal = parseFloat(txtInset.text);
+        var bVal = parseFloat(bleed.text);
+        if (isNaN(iVal)) iVal = 0;
+        if (isNaN(bVal)) bVal = 0;
+        var diff = Math.round((iVal - bVal) * 100) / 100;
+        var u = (currentUnit === "in") ? "in" : "mm";
+        lblInsetCalc.text = " (" + iVal + " - " + bVal + " = " + diff + " " + u + " after trim)";
+    }
+
+    chkInset.onClick = function() {
+        txtInset.enabled = chkInset.value;
+        lblInsetCalc.enabled = chkInset.value;
+    };
+    txtInset.onChanging = updateInsetCalc;
 
     var grpCardPresets = pnlCard.add("group");
     var btnP1 = grpCardPresets.add("button", undefined, "");
@@ -291,8 +278,9 @@
     var btnP4 = grpCardPresets.add("button", undefined, "");
 
     // --- SHEET PANEL ---
-    var pnlSheet = win.add("panel", undefined, "Print Sheet & Margins" + suffix);
+    var pnlSheet = win.add("panel", undefined, "Sheet" + suffix);
     pnlSheet.orientation = "column";
+    pnlSheet.alignment = ["fill", "top"];
     pnlSheet.margins = 15;
 
     var grpSheetInput = pnlSheet.add("group");
@@ -310,6 +298,15 @@
     var marginY = grpPosInput.add("edittext", undefined, String(initMarginY)); marginY.characters = 5;
     var btnResetPos = grpPosInput.add("button", undefined, "Center");
 
+    // Horizontal & Vertical Gaps (Spacers)
+    var grpGapsInput = pnlSheet.add("group");
+    grpGapsInput.spacing = 10;
+    grpGapsInput.add("statictext", undefined, "Gap X:");
+    var gapX = grpGapsInput.add("edittext", undefined, String(initGapX)); gapX.characters = 5;
+    grpGapsInput.add("statictext", undefined, "Gap Y:");
+    var gapY = grpGapsInput.add("edittext", undefined, String(initGapY)); gapY.characters = 5;
+    var btnResetGaps = grpGapsInput.add("button", undefined, "0 / 0");
+
     var grpSheetPresets = pnlSheet.add("group");
     var btnSRA3_V = grpSheetPresets.add("button", undefined, "");
     var btnSRA3_H = grpSheetPresets.add("button", undefined, "");
@@ -319,6 +316,7 @@
     // --- MARKS PANEL ---
     var pnlMarks = win.add("panel", undefined, "Crop Marks" + suffix);
     pnlMarks.orientation = "row";
+    pnlMarks.alignment = ["fill", "top"];
     pnlMarks.margins = 15;
     pnlMarks.spacing = 10;
 
@@ -326,6 +324,7 @@
     var bleed = pnlMarks.add("edittext"); 
     bleed.text = String(initBleed); 
     bleed.characters = 4;
+    bleed.onChanging = updateInsetCalc;
     
     pnlMarks.add("statictext", undefined, "Offset:");
     var offset = pnlMarks.add("edittext"); 
@@ -337,8 +336,9 @@
     markLen.text = String(initMarkLen); 
     markLen.characters = 4;
 
-    // Initialize preset labels
+    // Initialize preset labels & calculation
     updatePresets(activeUnit === "in");
+    updateInsetCalc();
 
     // --- CONVERSION LOGIC ---
     function updateField(field, isToInches, decimals) {
@@ -406,27 +406,33 @@
     rdoMM.onClick = function() {
         if (currentUnit === "mm") return;
         currentUnit = "mm";
-        pnlCard.text = "Layout Parameters (mm)";
-        pnlSheet.text = "Print Sheet & Margins (mm)";
+        pnlCard.text = "Layout (mm)";
+        pnlSheet.text = "Sheet (mm)";
         pnlMarks.text = "Crop Marks (mm)";
         updateField(cardW, false); updateField(cardH, false);
         updateField(sheetW, false); updateField(sheetH, false);
         updateField(bleed, false); updateField(offset, false); updateField(markLen, false);
+        updateField(txtInset, false);
+        updateField(gapX, false); updateField(gapY, false);
         updateMarginField(marginX, false); updateMarginField(marginY, false);
         updatePresets(false);
+        updateInsetCalc();
     };
 
     rdoIN.onClick = function() {
         if (currentUnit === "in") return;
         currentUnit = "in";
-        pnlCard.text = "Layout Parameters (in)";
-        pnlSheet.text = "Print Sheet & Margins (in)";
+        pnlCard.text = "Layout (in)";
+        pnlSheet.text = "Sheet (in)";
         pnlMarks.text = "Crop Marks (in)";
         updateField(cardW, true, 3); updateField(cardH, true, 3);
         updateField(sheetW, true, 3); updateField(sheetH, true, 3);
         updateField(bleed, true, 1); updateField(offset, true, 1); updateField(markLen, true, 1);
+        updateField(txtInset, true, 2);
+        updateField(gapX, true, 2); updateField(gapY, true, 2);
         updateMarginField(marginX, true); updateMarginField(marginY, true);
         updatePresets(true);
+        updateInsetCalc();
     };
 
     // --- BUTTON LOGIC ---
@@ -443,11 +449,12 @@
     btnA4_H.onClick = function() { setSheetSize(4); };
     
     btnResetPos.onClick = function() { marginX.text = "Auto"; marginY.text = "Auto"; };
+    btnResetGaps.onClick = function() { gapX.text = "0"; gapY.text = "0"; };
 
     var btnOk = win.add("button", undefined, "IMPOSE!", {name: "ok"});
     btnOk.preferredSize.height = 40;
 
-    // --- HYPERLINK ---
+    // --- HYPERLINKS ---
     function openURL(url) {
         var tempFile = new File(Folder.temp + "/imposition_redirect.html");
         tempFile.open("w");
@@ -456,21 +463,34 @@
         tempFile.execute();
     }
 
-    var linkLabel = win.add("statictext", undefined, "More free scripts: ph-cu-s.com/tools");
-    linkLabel.justify = "center";
-    linkLabel.onDraw = function() {
-        var g = this.graphics;
-        var textPen = g.newPen(g.PenType.SOLID_COLOR, [0.85, 0.55, 0, 1], 1);
-        var w = this.size.width || this.size[0];
-        var h = this.size.height || this.size[1];
-        var textDim = g.measureString(this.text, g.font);
-        var x = Math.max(0, (w - textDim.width) / 2);
-        var y = Math.max(0, (h - textDim.height) / 2);
-        g.drawString(this.text, textPen, x, y, g.font);
-    };
-    linkLabel.addEventListener("click", function() {
-        openURL("http://ph-cu-s.com/tools");
-    });
+    function makeHyperlink(parent, labelText, url) {
+        var link = parent.add("statictext", undefined, labelText);
+        link.preferredSize.height = 15;
+        link.justify = "center";
+        link.onDraw = function () {
+            var g = this.graphics;
+            var textPen = g.newPen(g.PenType.SOLID_COLOR, [0.85, 0.55, 0, 1], 1);
+            var w = this.size.width || this.size[0];
+            var h = this.size.height || this.size[1];
+            var textDim = g.measureString(this.text, g.font);
+            var x = Math.max(0, (w - textDim.width) / 2);
+            var y = Math.max(0, (h - textDim.height) / 2);
+            g.drawString(this.text, textPen, x, y, g.font);
+        };
+        link.addEventListener("click", function () {
+            openURL(url);
+        });
+        return link;
+    }
+
+    var grpFooter = win.add("group");
+    grpFooter.orientation = "column";
+    grpFooter.alignment = ["fill", "bottom"];
+    grpFooter.alignChildren = ["center", "bottom"];
+    grpFooter.spacing = 3;
+
+    makeHyperlink(grpFooter, "Author: github.com/SaidAuita/adobe-indesign-pdf-imposition", "https://github.com/SaidAuita/adobe-indesign-pdf-imposition");
+    makeHyperlink(grpFooter, "More free scripts: ph-cu-s.com/tools", "http://ph-cu-s.com/tools");
 
     if (win.show() == 1) {
         var autoRotateMode = "ccw";
@@ -485,7 +505,11 @@
             sheetH: parseFloat(sheetH.text), bleed: parseFloat(bleed.text),
             offset: parseFloat(offset.text), markLen: parseFloat(markLen.text),
             marginX: marginX.text, marginY: marginY.text,
+            gapX: parseFloat(gapX.text) || 0,
+            gapY: parseFloat(gapY.text) || 0,
             autoRotate: autoRotateMode,
+            useInset: chkInset.value,
+            inset: parseFloat(txtInset.text) || 0,
             useInches: (currentUnit === "in")
         };
 
@@ -499,9 +523,13 @@
             sheetH: sheetH.text,
             marginX: marginX.text,
             marginY: marginY.text,
+            gapX: gapX.text,
+            gapY: gapY.text,
             bleed: bleed.text,
             offset: offset.text,
-            markLen: markLen.text
+            markLen: markLen.text,
+            useInset: chkInset.value,
+            inset: txtInset.text
         });
 
         processImposition(selectedPdf, p);
@@ -510,12 +538,18 @@
     // --- RENDER CORE ---
     function processImposition(pdfFile, p) {
         var markSpace = p.offset + p.markLen;
-        var maxCols = Math.floor((p.sheetW - (markSpace * 2)) / p.cardW);
-        var maxRows = Math.floor((p.sheetH - (markSpace * 2)) / p.cardH);
+        var availW = p.sheetW - (markSpace * 2);
+        var availH = p.sheetH - (markSpace * 2);
+
+        var maxCols = Math.floor((availW + p.gapX) / (p.cardW + p.gapX));
+        var maxRows = Math.floor((availH + p.gapY) / (p.cardH + p.gapY));
         if (maxCols <= 0 || maxRows <= 0) { alert("Does not fit on the sheet!"); return; }
 
-        var finalOX = (p.marginX.toLowerCase() === "auto") ? (p.sheetW - (maxCols * p.cardW)) / 2 : parseFloat(p.marginX);
-        var finalOY = (p.marginY.toLowerCase() === "auto") ? (p.sheetH - (maxRows * p.cardH)) / 2 : parseFloat(p.marginY);
+        var gridW = maxCols * p.cardW + (maxCols - 1) * p.gapX;
+        var gridH = maxRows * p.cardH + (maxRows - 1) * p.gapY;
+
+        var finalOX = (p.marginX.toLowerCase() === "auto") ? (p.sheetW - gridW) / 2 : parseFloat(p.marginX);
+        var finalOY = (p.marginY.toLowerCase() === "auto") ? (p.sheetH - gridH) / 2 : parseFloat(p.marginY);
 
         var doc = app.documents.add();
         if (p.useInches) {
@@ -540,15 +574,33 @@
             for (var i = 0; i < cardsOnThisSheet; i++) {
                 var col = i % maxCols;
                 var row = Math.floor(i / maxCols);
-                placePDFCard(page, pdfFile, (s * cardsPerSheet) + i + 1, finalOX + (col * p.cardW), finalOY + (row * p.cardH), p.cardW, p.cardH, p.autoRotate);
+                var cellX = finalOX + col * (p.cardW + p.gapX);
+                var cellY = finalOY + row * (p.cardH + p.gapY);
+                placePDFCard(page, pdfFile, (s * cardsPerSheet) + i + 1, cellX, cellY, p.cardW, p.cardH, p.autoRotate, p.useInset, p.inset);
             }
-            drawUltimateMarks(page, finalOX, finalOY, p.cardW, p.cardH, maxCols, maxRows, p.bleed, p.offset, p.markLen);
+            drawUltimateMarksWithGaps(page, finalOX, finalOY, p.cardW, p.cardH, p.gapX, p.gapY, maxCols, maxRows, p.bleed, p.offset, p.markLen);
         }
         app.scriptPreferences.enableRedraw = true;
     }
 
-    function placePDFCard(page, file, pgNum, x, y, w, h, autoRotate) {
-        var rect = page.rectangles.add({geometricBounds: [y, x, y + h, x + w], strokeWeight: 0, strokeColor: "None"});
+    function placePDFCard(page, file, pgNum, x, y, w, h, autoRotate, useInset, insetVal) {
+        var rect;
+        var applyInset = useInset && (insetVal > 0) && (w > insetVal * 2) && (h > insetVal * 2);
+
+        if (applyInset) {
+            rect = page.rectangles.add({
+                geometricBounds: [y + insetVal, x + insetVal, y + h - insetVal, x + w - insetVal],
+                strokeWeight: 0,
+                strokeColor: "None"
+            });
+        } else {
+            rect = page.rectangles.add({
+                geometricBounds: [y, x, y + h, x + w],
+                strokeWeight: 0,
+                strokeColor: "None"
+            });
+        }
+
         var pdfItem = safePlacePDF(rect, file, pgNum);
 
         if (!pdfItem && rect.allGraphics && rect.allGraphics.length > 0) {
@@ -576,42 +628,117 @@
             }
         }
 
-        rect.fit(FitOptions.CENTER_CONTENT);
+        if (applyInset) {
+            rect.fit(FitOptions.PROPORTIONALLY);
+            rect.fit(FitOptions.CENTER_CONTENT);
+            rect.geometricBounds = [y, x, y + h, x + w];
+        } else {
+            rect.fit(FitOptions.CENTER_CONTENT);
+        }
     }
 
-    function drawUltimateMarks(page, xStart, yStart, w, h, cols, rows, bleed, offset, len) {
+    function drawUltimateMarksWithGaps(page, xStart, yStart, w, h, gapX, gapY, cols, rows, bleed, offset, len) {
         var regColor = "Registration";
-        var xEnd = xStart + (cols * w);
-        var yEnd = yStart + (rows * h);
+        var gridW = cols * w + (cols - 1) * gapX;
+        var gridH = rows * h + (rows - 1) * gapY;
+        var xEnd = xStart + gridW;
+        var yEnd = yStart + gridH;
 
-        for (var i = 0; i <= cols; i++) {
-            var currX = xStart + (i * w);
-            if (i === 0) {
-                drawVLine(page, currX + bleed, yStart - offset, len, -1, regColor);
-                drawVLine(page, currX + bleed, yEnd + offset, len, 1, regColor);
-            } else if (i === cols) {
-                drawVLine(page, currX - bleed, yStart - offset, len, -1, regColor);
-                drawVLine(page, currX - bleed, yEnd + offset, len, 1, regColor);
-            } else {
-                drawVLine(page, currX - bleed, yStart - offset, len, -1, regColor);
-                drawVLine(page, currX + bleed, yStart - offset, len, -1, regColor);
-                drawVLine(page, currX - bleed, yEnd + offset, len, 1, regColor);
-                drawVLine(page, currX + bleed, yEnd + offset, len, 1, regColor);
+        // 1. External Vertical Marks (Top & Bottom)
+        for (var c = 0; c < cols; c++) {
+            var cellLeft = xStart + c * (w + gapX);
+            var cellRight = cellLeft + w;
+            var trimLeft = cellLeft + bleed;
+            var trimRight = cellRight - bleed;
+
+            // Left trim line of this column
+            drawVLine(page, trimLeft, yStart - offset, len, -1, regColor);
+            drawVLine(page, trimLeft, yEnd + offset, len, 1, regColor);
+
+            // Right trim line of this column (if different from left trim)
+            if (Math.abs(trimRight - trimLeft) > 0.01) {
+                drawVLine(page, trimRight, yStart - offset, len, -1, regColor);
+                drawVLine(page, trimRight, yEnd + offset, len, 1, regColor);
             }
         }
-        for (var j = 0; j <= rows; j++) {
-            var currY = yStart + (j * h);
-            if (j === 0) {
-                drawHLine(page, xStart - offset, currY + bleed, len, -1, regColor);
-                drawHLine(page, xEnd + offset, currY + bleed, len, 1, regColor);
-            } else if (j === rows) {
-                drawHLine(page, xStart - offset, currY - bleed, len, -1, regColor);
-                drawHLine(page, xEnd + offset, currY - bleed, len, 1, regColor);
-            } else {
-                drawHLine(page, xStart - offset, currY - bleed, len, -1, regColor);
-                drawHLine(page, xStart - offset, currY + bleed, len, -1, regColor);
-                drawHLine(page, xEnd + offset, currY - bleed, len, 1, regColor);
-                drawHLine(page, xEnd + offset, currY + bleed, len, 1, regColor);
+
+        // 2. External Horizontal Marks (Left & Right)
+        for (var r = 0; r < rows; r++) {
+            var cellTop = yStart + r * (h + gapY);
+            var cellBottom = cellTop + h;
+            var trimTop = cellTop + bleed;
+            var trimBottom = cellBottom - bleed;
+
+            // Top trim line of this row
+            drawHLine(page, xStart - offset, trimTop, len, -1, regColor);
+            drawHLine(page, xEnd + offset, trimTop, len, 1, regColor);
+
+            // Bottom trim line of this row (if different from top trim)
+            if (Math.abs(trimBottom - trimTop) > 0.01) {
+                drawHLine(page, xStart - offset, trimBottom, len, -1, regColor);
+                drawHLine(page, xEnd + offset, trimBottom, len, 1, regColor);
+            }
+        }
+
+        // 3. Internal Marks inside Column Gaps (Horizontal tick marks between columns)
+        if (gapX > 0 && cols > 1) {
+            var availGapX = (gapX - offset * 2) / 2;
+            var gapMarkLenX = Math.min(len, Math.max(0, availGapX));
+            if (gapMarkLenX > 0.1) {
+                for (var c = 0; c < cols - 1; c++) {
+                    var gapLeftEdge = xStart + c * (w + gapX) + w;
+                    var gapRightEdge = gapLeftEdge + gapX;
+
+                    for (var r = 0; r < rows; r++) {
+                        var cTop = yStart + r * (h + gapY);
+                        var cBottom = cTop + h;
+                        var tTop = cTop + bleed;
+                        var tBottom = cBottom - bleed;
+
+                        // Ticks extending right from left card edge
+                        drawHLine(page, gapLeftEdge + offset, tTop, gapMarkLenX, 1, regColor);
+                        if (Math.abs(tBottom - tTop) > 0.01) {
+                            drawHLine(page, gapLeftEdge + offset, tBottom, gapMarkLenX, 1, regColor);
+                        }
+
+                        // Ticks extending left from right card edge
+                        drawHLine(page, gapRightEdge - offset, tTop, gapMarkLenX, -1, regColor);
+                        if (Math.abs(tBottom - tTop) > 0.01) {
+                            drawHLine(page, gapRightEdge - offset, tBottom, gapMarkLenX, -1, regColor);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Internal Marks inside Row Gaps (Vertical tick marks between rows)
+        if (gapY > 0 && rows > 1) {
+            var availGapY = (gapY - offset * 2) / 2;
+            var gapMarkLenY = Math.min(len, Math.max(0, availGapY));
+            if (gapMarkLenY > 0.1) {
+                for (var r = 0; r < rows - 1; r++) {
+                    var gapTopEdge = yStart + r * (h + gapY) + h;
+                    var gapBottomEdge = gapTopEdge + gapY;
+
+                    for (var c = 0; c < cols; c++) {
+                        var cLeft = xStart + c * (w + gapX);
+                        var cRight = cLeft + w;
+                        var tLeft = cLeft + bleed;
+                        var tRight = cRight - bleed;
+
+                        // Ticks extending down from top card edge
+                        drawVLine(page, tLeft, gapTopEdge + offset, gapMarkLenY, 1, regColor);
+                        if (Math.abs(tRight - tLeft) > 0.01) {
+                            drawVLine(page, tRight, gapTopEdge + offset, gapMarkLenY, 1, regColor);
+                        }
+
+                        // Ticks extending up from bottom card edge
+                        drawVLine(page, tLeft, gapBottomEdge - offset, gapMarkLenY, -1, regColor);
+                        if (Math.abs(tRight - tLeft) > 0.01) {
+                            drawVLine(page, tRight, gapBottomEdge - offset, gapMarkLenY, -1, regColor);
+                        }
+                    }
+                }
             }
         }
     }
