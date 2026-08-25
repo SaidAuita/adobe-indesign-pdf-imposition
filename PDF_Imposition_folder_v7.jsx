@@ -52,15 +52,32 @@
     var S_PRESET_IN_3 = ["11", "17"]; // Tabloid
     var S_PRESET_IN_4 = ["8.5", "11"]; // Letter
 
-    // ==========================================================
-    // --- CORE AND INTERFACE ---
-    // ==========================================================
+    // --- UNIT CONVERSION HELPERS ---
+    function mmToIn(val, decimals) {
+        var factor = Math.pow(10, decimals || 3);
+        return Math.round((val / 25.4) * factor) / factor;
+    }
+    function inToMm(val) { return Math.round(val * 25.4 * 10) / 10; }
 
-    // 1. Choose Folder with PDF Files
-    var selectedFolder = Folder.selectDialog("Select Folder with 1-page PDF files / Выберите папку с PDF файлами");
-    if (!selectedFolder) return;
+    // --- PERSISTENT SETTINGS HELPERS ---
+    function saveSettings(key, data) {
+        try {
+            var str = (typeof JSON !== "undefined" && JSON.stringify) ? JSON.stringify(data) : data.toSource();
+            app.insertLabel(key, str);
+        } catch(e) {}
+    }
 
-    // Natural alphanumeric sorting comparison function
+    function loadSettings(key) {
+        try {
+            var str = app.extractLabel(key);
+            if (!str) return null;
+            return (typeof JSON !== "undefined" && JSON.parse) ? JSON.parse(str) : eval("(" + str + ")");
+        } catch(e) {
+            return null;
+        }
+    }
+
+    // Natural alphanumeric sorting comparison function (e.g. 1.pdf, 2.pdf, 10.pdf, 20.pdf)
     function naturalCompare(a, b) {
         var nameA = (a.name || a.displayName || String(a)).toLowerCase();
         var nameB = (b.name || b.displayName || String(b)).toLowerCase();
@@ -83,26 +100,6 @@
         }
         return tokensA.length - tokensB.length;
     }
-
-    // Gather and sort PDF files in selected folder
-    var allItems = selectedFolder.getFiles();
-    var pdfFiles = [];
-    if (allItems && allItems.length > 0) {
-        for (var i = 0; i < allItems.length; i++) {
-            var item = allItems[i];
-            if (item instanceof File && /\.pdf$/i.test(item.name) && !item.hidden && item.name.indexOf("._") !== 0) {
-                pdfFiles.push(item);
-            }
-        }
-    }
-
-    if (pdfFiles.length === 0) {
-        alert("No PDF files found in the selected folder!\nВ выбранной папке не найдено PDF файлов!");
-        return;
-    }
-
-    pdfFiles.sort(naturalCompare);
-    var totalFilesCount = pdfFiles.length;
 
     // Safe PDF placement function (with crop fallbacks)
     function safePlacePDF(rect, file, pgNum) {
@@ -136,10 +133,11 @@
         return rect.place(file)[0];
     }
 
-    // 2. Get PDF page dimensions (page 1)
+    // Measure single PDF page dimensions
     function getPDFSize(file) {
+        if (!file || !file.exists) return { width: 90, height: 50 };
         var tempDoc = app.documents.add(false); 
-        var w = 70, h = 30;
+        var w = 90, h = 50;
         try {
             tempDoc.viewPreferences.horizontalMeasurementUnits = MeasurementUnits.MILLIMETERS;
             tempDoc.viewPreferences.verticalMeasurementUnits = MeasurementUnits.MILLIMETERS;
@@ -158,43 +156,64 @@
         return { width: w, height: h };
     }
 
-    var pdfDim = getPDFSize(pdfFiles[0]);
+    // ==========================================================
+    // --- LOAD SAVED STATE & INITIAL FOLDER ---
+    // ==========================================================
 
-    function mmToIn(val, decimals) {
-        var factor = Math.pow(10, decimals || 3);
-        return Math.round((val / 25.4) * factor) / factor;
-    }
-    function inToMm(val) { return Math.round(val * 25.4 * 10) / 10; }
+    var saved = loadSettings("PDF_Imposition_Folder_Settings") || loadSettings("PDF_Imposition_Settings");
+    var activeUnit = (saved && saved.unit) ? saved.unit : UNIT_DEFAULT;
 
-    // --- PERSISTENT SETTINGS HELPERS ---
-    function saveSettings(key, data) {
-        try {
-            var str = (typeof JSON !== "undefined" && JSON.stringify) ? JSON.stringify(data) : data.toSource();
-            app.insertLabel(key, str);
-        } catch(e) {}
-    }
-
-    function loadSettings(key) {
-        try {
-            var str = app.extractLabel(key);
-            if (!str) return null;
-            return (typeof JSON !== "undefined" && JSON.parse) ? JSON.parse(str) : eval("(" + str + ")");
-        } catch(e) {
-            return null;
+    var currentFolder = null;
+    if (saved && saved.folderPath) {
+        var testF = new Folder(saved.folderPath);
+        if (testF.exists) {
+            currentFolder = testF;
         }
     }
 
-    var saved = loadSettings("PDF_Imposition_Folder_Settings") || loadSettings("PDF_Imposition_Manual_Settings");
-    var activeUnit = (saved && saved.unit) ? saved.unit : UNIT_DEFAULT;
+    // If no folder saved, prompt once starting from Desktop/User folder
+    if (!currentFolder) {
+        var startPromptFolder = Folder.desktop;
+        var initialPrompt = startPromptFolder.selectDialog("Select Folder with 1-page PDF files / Выберите папку с PDF файлами");
+        if (initialPrompt && initialPrompt.exists) {
+            currentFolder = initialPrompt;
+        }
+    }
 
-    // --- INITIAL UNIT SETUP ---
+    var pdfFiles = [];
+    var initialPdfDim = { width: 90, height: 50 };
+
+    function scanFolderFiles(folder) {
+        var list = [];
+        if (!folder || !folder.exists) return list;
+        var allItems = folder.getFiles();
+        if (allItems && allItems.length > 0) {
+            for (var i = 0; i < allItems.length; i++) {
+                var item = allItems[i];
+                if (item instanceof File && /\.pdf$/i.test(item.name) && !item.hidden && item.name.indexOf("._") !== 0) {
+                    list.push(item);
+                }
+            }
+        }
+        list.sort(naturalCompare);
+        return list;
+    }
+
+    if (currentFolder) {
+        pdfFiles = scanFolderFiles(currentFolder);
+        if (pdfFiles.length > 0) {
+            initialPdfDim = getPDFSize(pdfFiles[0]);
+        }
+    }
+
+    // --- INITIAL VALUES ---
     var initCardW, initCardH, initTotalPg;
     var initSheetW, initSheetH, initBleed, initOffset, initMarkLen, initMarginX, initMarginY, initAutoRotate, initUseInset, initInset, initGapX, initGapY;
 
     if (saved) {
-        initCardW = (saved.cardW !== undefined) ? saved.cardW : (activeUnit === "in" ? mmToIn(pdfDim.width) : pdfDim.width);
-        initCardH = (saved.cardH !== undefined) ? saved.cardH : (activeUnit === "in" ? mmToIn(pdfDim.height) : pdfDim.height);
-        initTotalPg = String(totalFilesCount);
+        initCardW = (saved.cardW !== undefined) ? saved.cardW : (activeUnit === "in" ? mmToIn(initialPdfDim.width) : initialPdfDim.width);
+        initCardH = (saved.cardH !== undefined) ? saved.cardH : (activeUnit === "in" ? mmToIn(initialPdfDim.height) : initialPdfDim.height);
+        initTotalPg = (pdfFiles.length > 0) ? String(pdfFiles.length) : ((saved.totalPg !== undefined) ? saved.totalPg : "1");
         initSheetW = saved.sheetW;
         initSheetH = saved.sheetH;
         initBleed = saved.bleed;
@@ -208,16 +227,14 @@
         initUseInset = (saved.useInset !== undefined) ? saved.useInset : false;
         initInset = (saved.inset !== undefined) ? saved.inset : ((activeUnit === "in") ? INSET_DEFAULT_IN : INSET_DEFAULT_MM);
     } else {
-        initCardW = pdfDim.width;
-        initCardH = pdfDim.height;
-        initTotalPg = String(totalFilesCount);
+        initCardW = (activeUnit === "in") ? mmToIn(initialPdfDim.width) : initialPdfDim.width;
+        initCardH = (activeUnit === "in") ? mmToIn(initialPdfDim.height) : initialPdfDim.height;
+        initTotalPg = (pdfFiles.length > 0) ? String(pdfFiles.length) : "1";
         initMarginX = "Auto";
         initMarginY = "Auto";
         initAutoRotate = "ccw";
         initUseInset = false;
         if (activeUnit === "in") {
-            initCardW = mmToIn(initCardW);
-            initCardH = mmToIn(initCardH);
             initSheetW = parseFloat(SHEET_W_DEFAULT_IN);
             initSheetH = parseFloat(SHEET_H_DEFAULT_IN);
             initBleed = parseFloat(BLEED_DEFAULT_IN);
@@ -238,15 +255,18 @@
         }
     }
 
-    // 3. Interface (Dialog Window)
+    // ==========================================================
+    // --- USER INTERFACE (DIALOG WINDOW) ---
+    // ==========================================================
+
     var win = new Window("dialog", "PDF Imposition Folder v7.0");
     win.orientation = "column";
     win.alignChildren = ["fill", "top"];
     win.spacing = 10;
     win.margins = 16;
-    win.preferredSize.width = 490;
+    win.preferredSize.width = 510;
 
-    // --- TOP ROW: UNIT & AUTO-ROTATE SELECTION ---
+    // --- TOP ROW: UNIT & AUTO-ROTATE ---
     var grpTop = win.add("group");
     grpTop.alignment = ["fill", "top"];
     grpTop.alignChildren = ["fill", "center"];
@@ -271,11 +291,29 @@
     else if (initAutoRotate === "off" || initAutoRotate === 2) autoRotateIdx = 2;
     ddlRotate.selection = autoRotateIdx;
 
-    // Folder summary badge
-    var folderDisplayName = selectedFolder.displayName || selectedFolder.name;
-    if (folderDisplayName.length > 40) folderDisplayName = folderDisplayName.substring(0, 37) + "...";
-    var lblFolderInfo = win.add("statictext", undefined, "Folder: " + folderDisplayName + " (" + totalFilesCount + " PDF files)");
-    lblFolderInfo.graphics.foregroundColor = win.graphics.newPen(win.graphics.PenType.SOLID_COLOR, [0.4, 0.4, 0.4, 1], 1);
+    // --- SOURCE FOLDER PANEL ---
+    var pnlFolder = win.add("panel", undefined, "Source Folder / Папка с PDF");
+    pnlFolder.orientation = "column";
+    pnlFolder.alignChildren = ["fill", "top"];
+    pnlFolder.margins = 12;
+    pnlFolder.spacing = 6;
+
+    var grpFolderControls = pnlFolder.add("group");
+    grpFolderControls.spacing = 6;
+    grpFolderControls.alignChildren = ["fill", "center"];
+
+    var txtFolderPath = grpFolderControls.add("edittext", undefined, currentFolder ? currentFolder.fsName : "No folder selected");
+    txtFolderPath.preferredSize.width = 280;
+    txtFolderPath.readonly = true;
+
+    var btnBrowse = grpFolderControls.add("button", undefined, "Browse...");
+    btnBrowse.preferredSize.width = 85;
+
+    var btnRescan = grpFolderControls.add("button", undefined, "Rescan");
+    btnRescan.preferredSize.width = 75;
+
+    var lblFolderStatus = pnlFolder.add("statictext", undefined, "");
+    lblFolderStatus.characters = 60;
 
     var suffix = (activeUnit === "in") ? " (in)" : " (mm)";
 
@@ -385,6 +423,53 @@
     var markLen = pnlMarks.add("edittext"); 
     markLen.text = String(initMarkLen); 
     markLen.characters = 4;
+
+    // --- FOLDER UPDATE HANDLER ---
+    function updateFolderDisplay(folder, updateCardDims) {
+        if (!folder || !folder.exists) {
+            txtFolderPath.text = "No folder selected";
+            lblFolderStatus.text = "Please click 'Browse...' to select a folder.";
+            lblFolderStatus.graphics.foregroundColor = win.graphics.newPen(win.graphics.PenType.SOLID_COLOR, [0.8, 0.2, 0.2, 1], 1);
+            return;
+        }
+        txtFolderPath.text = folder.fsName;
+        pdfFiles = scanFolderFiles(folder);
+        if (pdfFiles.length === 0) {
+            totalPg.text = "0";
+            lblFolderStatus.text = "⚠️ No PDF files found in this folder!";
+            lblFolderStatus.graphics.foregroundColor = win.graphics.newPen(win.graphics.PenType.SOLID_COLOR, [0.85, 0.45, 0, 1], 1);
+        } else {
+            totalPg.text = String(pdfFiles.length);
+            var dim = getPDFSize(pdfFiles[0]);
+            if (updateCardDims) {
+                cardW.text = (currentUnit === "in") ? String(mmToIn(dim.width)) : String(dim.width);
+                cardH.text = (currentUnit === "in") ? String(mmToIn(dim.height)) : String(dim.height);
+            }
+            lblFolderStatus.text = "✓ Found: " + pdfFiles.length + " PDF files  |  Size: " + dim.width + " × " + dim.height + " mm";
+            lblFolderStatus.graphics.foregroundColor = win.graphics.newPen(win.graphics.PenType.SOLID_COLOR, [0.1, 0.6, 0.2, 1], 1);
+        }
+        updateInsetCalc();
+    }
+
+    btnBrowse.onClick = function() {
+        var startDir = (currentFolder && currentFolder.exists) ? currentFolder : Folder.desktop;
+        var chosen = startDir.selectDialog("Select Folder with 1-page PDF files / Выберите папку с PDF");
+        if (chosen && chosen.exists) {
+            currentFolder = chosen;
+            updateFolderDisplay(currentFolder, true);
+        }
+    };
+
+    btnRescan.onClick = function() {
+        if (currentFolder && currentFolder.exists) {
+            updateFolderDisplay(currentFolder, false);
+        } else {
+            btnBrowse.notify("onClick");
+        }
+    };
+
+    // Initial folder status display
+    updateFolderDisplay(currentFolder, false);
 
     // Initialize preset labels & calculation
     updatePresets(activeUnit === "in");
@@ -543,6 +628,11 @@
     makeHyperlink(grpFooter, "More free scripts: ph-cu-s.com/tools", "http://ph-cu-s.com/tools");
 
     if (win.show() == 1) {
+        if (!currentFolder || !currentFolder.exists || pdfFiles.length === 0) {
+            alert("Please select a valid folder containing PDF files before imposing!\nПожалуйста, выберите папку с PDF файлами перед спуском!");
+            return;
+        }
+
         var autoRotateMode = "ccw";
         if (ddlRotate.selection) {
             if (ddlRotate.selection.index === 1) autoRotateMode = "cw";
@@ -551,7 +641,8 @@
 
         var p = {
             cardW: parseFloat(cardW.text), cardH: parseFloat(cardH.text),
-            totalPg: parseInt(totalPg.text, 10) || totalFilesCount, sheetW: parseFloat(sheetW.text),
+            totalPg: parseInt(totalPg.text, 10) || pdfFiles.length, 
+            sheetW: parseFloat(sheetW.text),
             sheetH: parseFloat(sheetH.text), bleed: parseFloat(bleed.text),
             offset: parseFloat(offset.text), markLen: parseFloat(markLen.text),
             marginX: marginX.text, marginY: marginY.text,
@@ -565,6 +656,7 @@
 
         saveSettings("PDF_Imposition_Folder_Settings", {
             unit: currentUnit,
+            folderPath: currentFolder.fsName,
             autoRotate: autoRotateMode,
             cardW: cardW.text,
             cardH: cardH.text,
