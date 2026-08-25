@@ -285,7 +285,7 @@
     ddlRotate.selection = autoRotateIdx;
 
     // --- SOURCE FOLDER PANEL ---
-    var pnlFolder = win.add("panel", undefined, "Source Folder / Папка с PDF");
+    var pnlFolder = win.add("panel", undefined, "Source Folder");
     pnlFolder.orientation = "column";
     pnlFolder.alignChildren = ["fill", "top"];
     pnlFolder.margins = 12;
@@ -429,7 +429,7 @@
         pdfFiles = scanFolderFiles(folder);
         if (pdfFiles.length === 0) {
             totalPg.text = "0";
-            lblFolderStatus.text = "⚠️ No PDF files found in this folder!";
+            lblFolderStatus.text = "Warning: No PDF files found in this folder!";
             lblFolderStatus.graphics.foregroundColor = win.graphics.newPen(win.graphics.PenType.SOLID_COLOR, [0.85, 0.45, 0, 1], 1);
         } else {
             totalPg.text = String(pdfFiles.length);
@@ -438,7 +438,10 @@
                 cardW.text = (currentUnit === "in") ? String(mmToIn(dim.width)) : String(dim.width);
                 cardH.text = (currentUnit === "in") ? String(mmToIn(dim.height)) : String(dim.height);
             }
-            lblFolderStatus.text = "✓ Found: " + pdfFiles.length + " PDF files  |  Size: " + dim.width + " × " + dim.height + " mm";
+            var dW = (currentUnit === "in") ? mmToIn(dim.width) : dim.width;
+            var dH = (currentUnit === "in") ? mmToIn(dim.height) : dim.height;
+            var u = (currentUnit === "in") ? "in" : "mm";
+            lblFolderStatus.text = "Found: " + pdfFiles.length + " PDF files  |  Size: " + dW + " x " + dH + " " + u;
             lblFolderStatus.graphics.foregroundColor = win.graphics.newPen(win.graphics.PenType.SOLID_COLOR, [0.1, 0.6, 0.2, 1], 1);
         }
         updateInsetCalc();
@@ -446,7 +449,7 @@
 
     btnBrowse.onClick = function() {
         var startDir = (currentFolder && currentFolder.exists) ? currentFolder : Folder.desktop;
-        var chosen = Folder.selectDialog("Select Folder with 1-page PDF files / Выберите папку с PDF", startDir);
+        var chosen = Folder.selectDialog("Select Folder with 1-page PDF files", startDir);
         if (chosen && chosen.exists) {
             currentFolder = chosen;
             updateFolderDisplay(currentFolder, true);
@@ -545,6 +548,7 @@
         updateMarginField(marginX, false); updateMarginField(marginY, false);
         updatePresets(false);
         updateInsetCalc();
+        updateFolderDisplay(currentFolder, false);
     };
 
     rdoIN.onClick = function() {
@@ -561,6 +565,7 @@
         updateMarginField(marginX, true); updateMarginField(marginY, true);
         updatePresets(true);
         updateInsetCalc();
+        updateFolderDisplay(currentFolder, false);
     };
 
     // --- BUTTON LOGIC ---
@@ -622,7 +627,7 @@
 
     if (win.show() == 1) {
         if (!currentFolder || !currentFolder.exists || pdfFiles.length === 0) {
-            alert("Please select a valid folder containing PDF files before imposing!\nПожалуйста, выберите папку с PDF файлами перед спуском!");
+            alert("Please select a valid folder containing PDF files before imposing!");
             return;
         }
 
