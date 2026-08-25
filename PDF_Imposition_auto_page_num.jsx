@@ -510,10 +510,10 @@
 
             if (Math.abs(itemW - itemH) > 0.5 && isSlotLandscape !== isPageLandscape) {
                 if (autoRotate === "cw") {
-                    pdfItem.rotationAngle = 90;
+                    pdfItem.rotationAngle = -90;
                 } else {
                     // "ccw" default (counter-clockwise)
-                    pdfItem.rotationAngle = -90;
+                    pdfItem.rotationAngle = 90;
                 }
             }
         }
