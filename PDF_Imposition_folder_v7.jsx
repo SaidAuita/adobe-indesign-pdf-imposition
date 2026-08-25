@@ -171,15 +171,8 @@
         }
     }
 
-    // If no folder saved, prompt once starting from Desktop/User folder
-    if (!currentFolder) {
-        var startPromptFolder = Folder.desktop;
-        var initialPrompt = startPromptFolder.selectDialog("Select Folder with 1-page PDF files / Выберите папку с PDF файлами");
-        if (initialPrompt && initialPrompt.exists) {
-            currentFolder = initialPrompt;
-        }
-    }
-
+    // If a valid folder was previously saved, it is loaded automatically;
+    // otherwise the user can choose a folder directly from the UI.
     var pdfFiles = [];
     var initialPdfDim = { width: 90, height: 50 };
 
@@ -453,7 +446,7 @@
 
     btnBrowse.onClick = function() {
         var startDir = (currentFolder && currentFolder.exists) ? currentFolder : Folder.desktop;
-        var chosen = startDir.selectDialog("Select Folder with 1-page PDF files / Выберите папку с PDF");
+        var chosen = Folder.selectDialog("Select Folder with 1-page PDF files / Выберите папку с PDF", startDir);
         if (chosen && chosen.exists) {
             currentFolder = chosen;
             updateFolderDisplay(currentFolder, true);
