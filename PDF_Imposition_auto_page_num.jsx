@@ -201,17 +201,29 @@
     win.alignChildren = ["fill", "top"];
     win.spacing = 10;
     win.margins = 16;
-    win.preferredSize.width = 400;
+    win.preferredSize.width = 440;
 
-    // --- UNIT SELECTION ---
-    var grpUnits = win.add("group");
-    grpUnits.spacing = 10;
+    // --- TOP ROW: UNIT & AUTO-ROTATE SELECTION ---
+    var grpTop = win.add("group");
+    grpTop.alignment = ["fill", "top"];
+    grpTop.alignChildren = ["fill", "center"];
+
+    var grpUnits = grpTop.add("group");
+    grpUnits.alignment = ["left", "center"];
+    grpUnits.spacing = 8;
     grpUnits.add("statictext", undefined, "Units:");
-    var rdoMM = grpUnits.add("radiobutton", undefined, "Millimeters (mm)");
-    var rdoIN = grpUnits.add("radiobutton", undefined, "Inches (in)");
+    var rdoMM = grpUnits.add("radiobutton", undefined, "mm");
+    var rdoIN = grpUnits.add("radiobutton", undefined, "in");
     rdoMM.value = (UNIT_DEFAULT === "mm");
     rdoIN.value = (UNIT_DEFAULT === "in");
     var currentUnit = UNIT_DEFAULT;
+
+    var grpRotate = grpTop.add("group");
+    grpRotate.alignment = ["right", "center"];
+    grpRotate.spacing = 6;
+    grpRotate.add("statictext", undefined, "Auto-rotate:");
+    var ddlRotate = grpRotate.add("dropdownlist", undefined, ["Counter-clockwise", "Clockwise", "Off"]);
+    ddlRotate.selection = 0; // Default: Counter-clockwise
 
     var suffix = (UNIT_DEFAULT === "in") ? " (in)" : " (mm)";
 
@@ -419,12 +431,19 @@
     });
 
     if (win.show() == 1) {
+        var autoRotateMode = "ccw";
+        if (ddlRotate.selection) {
+            if (ddlRotate.selection.index === 1) autoRotateMode = "cw";
+            else if (ddlRotate.selection.index === 2) autoRotateMode = "off";
+        }
+
         var p = {
             cardW: parseFloat(cardW.text), cardH: parseFloat(cardH.text),
             totalPg: parseInt(totalPg.text), sheetW: parseFloat(sheetW.text),
             sheetH: parseFloat(sheetH.text), bleed: parseFloat(bleed.text),
             offset: parseFloat(offset.text), markLen: parseFloat(markLen.text),
             marginX: marginX.text, marginY: marginY.text,
+            autoRotate: autoRotateMode,
             useInches: (currentUnit === "in")
         };
         processImposition(selectedPdf, p);
@@ -463,16 +482,42 @@
             for (var i = 0; i < cardsOnThisSheet; i++) {
                 var col = i % maxCols;
                 var row = Math.floor(i / maxCols);
-                placePDFCard(page, pdfFile, (s * cardsPerSheet) + i + 1, finalOX + (col * p.cardW), finalOY + (row * p.cardH), p.cardW, p.cardH);
+                placePDFCard(page, pdfFile, (s * cardsPerSheet) + i + 1, finalOX + (col * p.cardW), finalOY + (row * p.cardH), p.cardW, p.cardH, p.autoRotate);
             }
             drawUltimateMarks(page, finalOX, finalOY, p.cardW, p.cardH, maxCols, maxRows, p.bleed, p.offset, p.markLen);
         }
         app.scriptPreferences.enableRedraw = true;
     }
 
-    function placePDFCard(page, file, pgNum, x, y, w, h) {
+    function placePDFCard(page, file, pgNum, x, y, w, h, autoRotate) {
         var rect = page.rectangles.add({geometricBounds: [y, x, y + h, x + w], strokeWeight: 0, strokeColor: "None"});
-        safePlacePDF(rect, file, pgNum);
+        var pdfItem = safePlacePDF(rect, file, pgNum);
+
+        if (!pdfItem && rect.allGraphics && rect.allGraphics.length > 0) {
+            pdfItem = rect.allGraphics[0];
+        }
+        if (!pdfItem && rect.pdfs && rect.pdfs.length > 0) {
+            pdfItem = rect.pdfs[0];
+        }
+
+        if (pdfItem && autoRotate && autoRotate !== "off") {
+            var b = pdfItem.geometricBounds;
+            var itemW = Math.abs(b[3] - b[1]);
+            var itemH = Math.abs(b[2] - b[0]);
+
+            var isSlotLandscape = w > h;
+            var isPageLandscape = itemW > itemH;
+
+            if (Math.abs(itemW - itemH) > 0.5 && isSlotLandscape !== isPageLandscape) {
+                if (autoRotate === "cw") {
+                    pdfItem.rotationAngle = 90;
+                } else {
+                    // "ccw" default (counter-clockwise)
+                    pdfItem.rotationAngle = -90;
+                }
+            }
+        }
+
         rect.fit(FitOptions.CENTER_CONTENT);
     }
 
