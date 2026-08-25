@@ -5,6 +5,7 @@ PDF Imposition Scripts for Adobe InDesign (v7.0)
 Available Versions:
 * PDF_Imposition_auto_v7.jsx — automatic page count detection (logarithmic binary search).
 * PDF_Imposition_v7.jsx — fast manual page count entry.
+* PDF_Imposition_folder_v7.jsx — batch folder imposition for individual single-page PDF files.
 
 Key Features in v7.0:
 1. Fit with Inset (Вписать с отступом)

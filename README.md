@@ -8,6 +8,7 @@ A suite of highly optimized scripts for digital press layout, pagination, and im
 
 * **[PDF_Imposition_auto_v7.jsx](PDF_Imposition_auto_v7.jsx)** — Automatic PDF page count detection using a logarithmic binary search engine.
 * **[PDF_Imposition_v7.jsx](PDF_Imposition_v7.jsx)** — Fast manual page count entry (instant launch without initial PDF scan).
+* **[PDF_Imposition_folder_v7.jsx](PDF_Imposition_folder_v7.jsx)** — Batch folder imposition for individual single-page PDF files.
 
 ---
 
