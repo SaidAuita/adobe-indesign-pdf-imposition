@@ -8,7 +8,13 @@ Available Versions:
 * PDF_Imposition_folder_v7.jsx — batch folder imposition for individual single-page PDF files.
 
 Key Features in v7.0:
-1. Fit with Inset (Вписать с отступом)
+1. Batch Folder Imposition (PDF_Imposition_folder_v7.jsx)
+   - In-dialog folder selection and last-folder memory.
+   - "Browse..." opens directly in the last used folder.
+   - One-click "Rescan" button and natural alphanumeric sorting (1, 2, 10, 20).
+   - Auto-detection of artwork dimensions and total file count.
+
+2. Fit with Inset (Вписать с отступом)
    - Proportional Inner Fit: shrinks full-bleed artwork proportionally into a safe inner margin (default 5 mm / 0.2 in).
    - Live Trim Calculation: Margin - Bleed = Clean margin (e.g. 5 - 3 = 2 mm).
 
