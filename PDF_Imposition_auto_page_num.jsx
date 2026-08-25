@@ -174,25 +174,64 @@
     }
     function inToMm(val) { return Math.round(val * 25.4 * 10) / 10; }
 
+    // --- PERSISTENT SETTINGS HELPERS ---
+    function saveSettings(key, data) {
+        try {
+            var str = (typeof JSON !== "undefined" && JSON.stringify) ? JSON.stringify(data) : data.toSource();
+            app.insertLabel(key, str);
+        } catch(e) {}
+    }
+
+    function loadSettings(key) {
+        try {
+            var str = app.extractLabel(key);
+            if (!str) return null;
+            return (typeof JSON !== "undefined" && JSON.parse) ? JSON.parse(str) : eval("(" + str + ")");
+        } catch(e) {
+            return null;
+        }
+    }
+
+    var saved = loadSettings("PDF_Imposition_Auto_Settings");
+    var activeUnit = (saved && saved.unit) ? saved.unit : UNIT_DEFAULT;
+
     // --- INITIAL UNIT SETUP ---
+    // In Auto script, card dimensions and page count are always calculated from the selected PDF
     var initCardW = pdfDim.width;
     var initCardH = pdfDim.height;
-    var initSheetW, initSheetH, initBleed, initOffset, initMarkLen;
-
-    if (UNIT_DEFAULT === "in") {
+    if (activeUnit === "in") {
         initCardW = mmToIn(initCardW);
         initCardH = mmToIn(initCardH);
-        initSheetW = parseFloat(SHEET_W_DEFAULT_IN);
-        initSheetH = parseFloat(SHEET_H_DEFAULT_IN);
-        initBleed = parseFloat(BLEED_DEFAULT_IN);
-        initOffset = parseFloat(OFFSET_DEFAULT_IN);
-        initMarkLen = parseFloat(MARK_LEN_DEFAULT_IN);
+    }
+
+    var initSheetW, initSheetH, initBleed, initOffset, initMarkLen, initMarginX, initMarginY, initAutoRotate;
+
+    if (saved) {
+        initSheetW = saved.sheetW;
+        initSheetH = saved.sheetH;
+        initBleed = saved.bleed;
+        initOffset = saved.offset;
+        initMarkLen = saved.markLen;
+        initMarginX = (saved.marginX !== undefined) ? saved.marginX : "Auto";
+        initMarginY = (saved.marginY !== undefined) ? saved.marginY : "Auto";
+        initAutoRotate = (saved.autoRotate !== undefined) ? saved.autoRotate : "ccw";
     } else {
-        initSheetW = parseFloat(SHEET_W_DEFAULT_MM);
-        initSheetH = parseFloat(SHEET_H_DEFAULT_MM);
-        initBleed = parseFloat(BLEED_DEFAULT_MM);
-        initOffset = parseFloat(OFFSET_DEFAULT_MM);
-        initMarkLen = parseFloat(MARK_LEN_DEFAULT_MM);
+        initMarginX = "Auto";
+        initMarginY = "Auto";
+        initAutoRotate = "ccw";
+        if (activeUnit === "in") {
+            initSheetW = parseFloat(SHEET_W_DEFAULT_IN);
+            initSheetH = parseFloat(SHEET_H_DEFAULT_IN);
+            initBleed = parseFloat(BLEED_DEFAULT_IN);
+            initOffset = parseFloat(OFFSET_DEFAULT_IN);
+            initMarkLen = parseFloat(MARK_LEN_DEFAULT_IN);
+        } else {
+            initSheetW = parseFloat(SHEET_W_DEFAULT_MM);
+            initSheetH = parseFloat(SHEET_H_DEFAULT_MM);
+            initBleed = parseFloat(BLEED_DEFAULT_MM);
+            initOffset = parseFloat(OFFSET_DEFAULT_MM);
+            initMarkLen = parseFloat(MARK_LEN_DEFAULT_MM);
+        }
     }
 
     // 4. Interface (Dialog Window)
@@ -214,18 +253,21 @@
     grpUnits.add("statictext", undefined, "Units:");
     var rdoMM = grpUnits.add("radiobutton", undefined, "mm");
     var rdoIN = grpUnits.add("radiobutton", undefined, "in");
-    rdoMM.value = (UNIT_DEFAULT === "mm");
-    rdoIN.value = (UNIT_DEFAULT === "in");
-    var currentUnit = UNIT_DEFAULT;
+    rdoMM.value = (activeUnit === "mm");
+    rdoIN.value = (activeUnit === "in");
+    var currentUnit = activeUnit;
 
     var grpRotate = grpTop.add("group");
     grpRotate.alignment = ["right", "center"];
     grpRotate.spacing = 6;
     grpRotate.add("statictext", undefined, "Auto-rotate:");
     var ddlRotate = grpRotate.add("dropdownlist", undefined, ["Counter-clockwise", "Clockwise", "Off"]);
-    ddlRotate.selection = 0; // Default: Counter-clockwise
+    var autoRotateIdx = 0;
+    if (initAutoRotate === "cw" || initAutoRotate === 1) autoRotateIdx = 1;
+    else if (initAutoRotate === "off" || initAutoRotate === 2) autoRotateIdx = 2;
+    ddlRotate.selection = autoRotateIdx;
 
-    var suffix = (UNIT_DEFAULT === "in") ? " (in)" : " (mm)";
+    var suffix = (activeUnit === "in") ? " (in)" : " (mm)";
 
     // --- LAYOUT PANEL ---
     var pnlCard = win.add("panel", undefined, "Layout Parameters" + suffix);
@@ -263,9 +305,9 @@
     var grpPosInput = pnlSheet.add("group");
     grpPosInput.spacing = 10;
     grpPosInput.add("statictext", undefined, "Margin X:");
-    var marginX = grpPosInput.add("edittext", undefined, "Auto"); marginX.characters = 5;
+    var marginX = grpPosInput.add("edittext", undefined, String(initMarginX)); marginX.characters = 5;
     grpPosInput.add("statictext", undefined, "Margin Y:");
-    var marginY = grpPosInput.add("edittext", undefined, "Auto"); marginY.characters = 5;
+    var marginY = grpPosInput.add("edittext", undefined, String(initMarginY)); marginY.characters = 5;
     var btnResetPos = grpPosInput.add("button", undefined, "Center");
 
     var grpSheetPresets = pnlSheet.add("group");
@@ -296,7 +338,7 @@
     markLen.characters = 4;
 
     // Initialize preset labels
-    updatePresets(UNIT_DEFAULT === "in");
+    updatePresets(activeUnit === "in");
 
     // --- CONVERSION LOGIC ---
     function updateField(field, isToInches, decimals) {
@@ -446,6 +488,19 @@
             autoRotate: autoRotateMode,
             useInches: (currentUnit === "in")
         };
+
+        saveSettings("PDF_Imposition_Auto_Settings", {
+            unit: currentUnit,
+            autoRotate: autoRotateMode,
+            sheetW: sheetW.text,
+            sheetH: sheetH.text,
+            marginX: marginX.text,
+            marginY: marginY.text,
+            bleed: bleed.text,
+            offset: offset.text,
+            markLen: markLen.text
+        });
+
         processImposition(selectedPdf, p);
     }
 
